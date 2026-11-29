@@ -4,7 +4,7 @@ set -euo pipefail
 source_sha=$(git rev-parse HEAD)
 git fetch origin main --tags
 if [[ "$source_sha" != "$(git rev-parse origin/main)" ]]; then
-  echo "A newer commit is on main. Its CI run will decide whether to release."
+  echo "A newer commit is on main. Skipping this release attempt."
   exit 0
 fi
 
@@ -25,8 +25,8 @@ if [[ -n "$last_tag" ]]; then
   fi
 fi
 
-next_version=$(node --input-type=module - "$current_version" "$last_version" <<'JS'
-const [current, last] = process.argv.slice(2);
+next_version=$(node --input-type=module - "$current_version" "$last_version" "${CI_EVENT:-push}" <<'JS'
+const [current, last, event] = process.argv.slice(2);
 function parse(version) {
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
     throw new Error(`Invalid release version: ${version}`);
@@ -42,7 +42,7 @@ const lastParts = last ? parse(last) : [0, 0, 0];
 const difference = currentParts.map((part, index) => part - lastParts[index]).find(Boolean);
 if (difference > 0) {
   process.stdout.write(current);
-} else {
+} else if (event === "schedule") {
   lastParts[2]++;
   const next = lastParts.join(".");
   parse(next);
@@ -50,6 +50,11 @@ if (difference > 0) {
 }
 JS
 )
+
+if [[ -z "$next_version" ]]; then
+  echo "Routine changes will be included in the next weekly release."
+  exit 0
+fi
 
 tag="v$next_version"
 npm version "$next_version" --allow-same-version --no-git-tag-version --ignore-scripts

@@ -92,12 +92,14 @@ UUID is incorrectly classified as an OpenVSX access token by GitHub secret scann
 
 ## Automatic Chrome Web Store releases
 
-A successful push CI run on `main` can prepare a release when extension sources, assets, build
-configuration, or npm inputs have changed since the last versioned tag. The release workflow uses
-the version in `package.json` if it is newer than the latest `vMAJOR.MINOR.PATCH` tag. Otherwise it
-increments the latest tag's patch component. It keeps the manifest and lockfile version in sync on a
-release commit attached to the tag. The protected `main` branch keeps its reviewed history. To
-choose a minor or major release, update the package and lockfile version through a normal PR.
+Routine extension and npm changes are batched into a weekly Chrome Web Store release. Scheduled CI
+runs on Mondays at 16:23 UTC. If it passes and release inputs changed since the last versioned tag,
+the workflow increments the patch component. An explicit version in `package.json` above the latest
+`vMAJOR.MINOR.PATCH` tag can release immediately after push CI passes on `main`.
+
+The workflow keeps the manifest and lockfile version in sync on a release commit attached to the
+tag. The protected `main` branch keeps its reviewed history. To choose a minor or major release,
+update the package and lockfile version through a normal PR.
 
 Before merging the release workflow:
 
