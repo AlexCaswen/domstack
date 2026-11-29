@@ -22,18 +22,31 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Check out the verified commit
+      - name: Check out protected main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: refs/heads/main
           fetch-depth: 0
 
+      - name: Confirm the checkout passed CI
+        id: verified
+        env:
+          VERIFIED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [[ "$(git rev-parse HEAD)" == "$VERIFIED_SHA" ]]; then
+            echo "match=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Main advanced after this CI run. Skipping this release attempt."
+          fi
+
       - name: Set up Node.js
+        if: steps.verified.outputs.match == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version-file: .nvmrc
 
       - name: Prepare and push the release tag
+        if: steps.verified.outputs.match == 'true'
         env:
           CI_EVENT: ${{ github.event.workflow_run.event }}
         run: bash scripts/tag-release.sh
