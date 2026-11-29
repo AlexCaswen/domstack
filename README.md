@@ -90,6 +90,38 @@ project.
 The public publisher UUID is stored as two Cloud Build substitution fragments because a complete
 UUID is incorrectly classified as an OpenVSX access token by GitHub secret scanning.
 
+## Automatic Chrome Web Store releases
+
+Routine extension and npm changes are batched into a weekly Chrome Web Store release. Scheduled CI
+runs on Mondays at 16:23 UTC. If it passes and release inputs changed since the last versioned tag,
+the workflow increments the patch component. An explicit version in `package.json` above the latest
+`vMAJOR.MINOR.PATCH` tag can release immediately after push CI passes on `main`.
+
+The workflow keeps the manifest and lockfile version in sync on a release commit attached to the
+tag. The protected `main` branch keeps its reviewed history. To choose a minor or major release,
+update the package and lockfile version through a normal PR.
+
+Before merging the release workflow:
+
+1. Confirm the newest version in the Chrome Web Store Developer Dashboard matches a versioned tag or
+   set the next version in `package.json` and `package-lock.json` above it.
+2. In [Cloud Build Triggers](https://console.cloud.google.com/cloud-build/triggers), confirm the
+   DOMstack trigger is enabled, uses `cloudbuild.yaml`, and matches version tags such as `v1.0.3`.
+   Use a tag regex such as `^v[0-9]+\.[0-9]+\.[0-9]+$` and check that the trigger has no manual
+   approval requirement. Use one publishing trigger for this tag pattern.
+3. Configure a
+   [Cloud Build notifier](https://docs.cloud.google.com/build/docs/subscribe-build-notifications)
+   for the publishing trigger's failed, cancelled, timed-out, and expired builds. The Store emails
+   the publisher about review rejections. Enable publication emails in the Developer Dashboard
+   Account settings if you also want success notifications.
+4. After the workflow merges, confirm that the first eligible passing `main` CI run creates a tag
+   and that the tag appears in Cloud Build History.
+
+A failed main CI run or tag workflow opens an issue assigned to the maintainer. If a tagged build
+fails after the tag has been pushed, fix the deployment problem and retry that trigger for the same
+tag when the source is still valid. If the source itself needs a fix, merge it through CI to produce
+a new versioned tag.
+
 ## Dependency updates
 
 Renovate opens an individual PR for each dependency and can merge major, minor, and patch updates
