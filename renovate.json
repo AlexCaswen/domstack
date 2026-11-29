@@ -18,6 +18,7 @@
   "vulnerabilityAlerts": {
     "enabled": true
   },
+  "osvVulnerabilityAlerts": true,
   "packageRules": [
     {
       "description": "Wait a week before adopting new npm releases; compromised versions are usually pulled within days.",
