@@ -13,6 +13,12 @@
   },
   "packageRules": [
     {
+      "description": "Wait a week before adopting new npm releases; compromised versions are usually pulled within days.",
+      "matchDatasources": ["npm"],
+      "minimumReleaseAge": "7 days",
+      "internalChecksFilter": "strict"
+    },
+    {
       "matchManagers": ["github-actions"],
       "groupName": "GitHub Actions"
     },
