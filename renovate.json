@@ -1,12 +1,19 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", "docker:pinDigests", "helpers:pinGitHubActionDigests"],
+  "ignorePresets": ["group:monorepos", "group:recommended"],
   "enabledManagers": ["npm", "github-actions", "cloudbuild", "nvm", "nodenv"],
-  "reviewers": ["AlexCaswen"],
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
+  "automerge": true,
+  "platformAutomerge": false,
+  "assignees": ["AlexCaswen"],
+  "assignAutomerge": false,
   "lockFileMaintenance": {
     "enabled": true,
-    "schedule": ["before 6am on monday"]
+    "schedule": ["before 6am on monday"],
+    "automerge": true
   },
   "vulnerabilityAlerts": {
     "enabled": true
@@ -19,25 +26,9 @@
       "internalChecksFilter": "strict"
     },
     {
-      "matchManagers": ["github-actions"],
-      "groupName": "GitHub Actions"
-    },
-    {
-      "matchManagers": ["cloudbuild"],
-      "groupName": "Cloud Build images"
-    },
-    {
-      "matchPackageNames": ["puppeteer"],
-      "groupName": "Puppeteer"
-    },
-    {
-      "matchPackageNames": ["wxt", "@wxt-dev/module-svelte", "svelte", "svelte-check"],
-      "groupName": "WXT and Svelte"
-    },
-    {
       "matchPackageNames": ["node"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
-      "groupName": "Node 24 LTS"
+      "groupName": "Node.js 24 runtime"
     },
     {
       "matchPackageNames": ["node"],

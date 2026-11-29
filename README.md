@@ -90,6 +90,25 @@ project.
 The public publisher UUID is stored as two Cloud Build substitution fragments because a complete
 UUID is incorrectly classified as an OpenVSX access token by GitHub secret scanning.
 
+## Dependency updates
+
+Renovate opens an individual PR for each dependency and can merge major, minor, and patch updates
+after PR checks pass. Routine npm releases wait seven days. Node.js 24 updates stay grouped across
+runtime pins. Moving to a new Node major requires updating the supported version in `package.json`
+alongside the runtime pins.
+
+Renovate assigns @AlexCaswen when a check fails. The daily Renovate escalation workflow also assigns
+Renovate PRs that remain open after two days, including PRs blocked by a merge rule.
+
+For unattended merges, configure two GitHub rulesets for `main`:
+
+1. Require the `verify` and applicable CodeQL checks in a ruleset that applies to Renovate.
+2. Keep the human approval requirement in a separate ruleset and give the installed Renovate app a
+   pull-request-only bypass on that ruleset.
+
+Cloud Build validates and publishes tagged Chrome Web Store releases. Dependency PRs use GitHub
+checks for their merge gate.
+
 ## Privacy
 
 DOMstack performs all page analysis locally and does not communicate with developer-operated or
