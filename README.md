@@ -99,7 +99,7 @@ increments the latest tag's patch component. It keeps the manifest and lockfile 
 release commit attached to the tag. The protected `main` branch keeps its reviewed history. To
 choose a minor or major release, update the package and lockfile version through a normal PR.
 
-Before enabling the workflow:
+Before merging the release workflow:
 
 1. Confirm the newest version in the Chrome Web Store Developer Dashboard matches a versioned tag or
    set the next version in `package.json` and `package-lock.json` above it.
@@ -112,8 +112,8 @@ Before enabling the workflow:
    for the publishing trigger's failed, cancelled, timed-out, and expired builds. The Store emails
    the publisher about review rejections. Enable publication emails in the Developer Dashboard
    Account settings if you also want success notifications.
-4. Set the GitHub Actions repository variable `CHROME_WEB_STORE_AUTO_RELEASE` to `true`. Use the
-   next passing `main` CI run to confirm that the tag appears in Cloud Build History.
+4. After the workflow merges, confirm that the first eligible passing `main` CI run creates a tag
+   and that the tag appears in Cloud Build History.
 
 A failed main CI run or tag workflow opens an issue assigned to the maintainer. If a tagged build
 fails after the tag has been pushed, fix the deployment problem and retry that trigger for the same
