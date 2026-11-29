@@ -102,6 +102,36 @@ test("never follows an off-site or script link from a recognized prompt", async 
   }
 });
 
+test("blocks dismiss links that resolve off-site against the page base URL", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.evaluateOnNewDocument(() => {
+      window.__dismissClicks = [];
+      document.addEventListener("click", (event) => {
+        event.preventDefault();
+        window.__dismissClicks.push(event.target.getAttribute("href"));
+      });
+    });
+
+    await serveSubstackFixture(
+      page,
+      `<base href="https://example.invalid/">
+       <div role="dialog">
+         <h1>Pledge your support</h1>
+         <a href="/p/next">No thanks</a>
+         <a href="">Skip</a>
+         <a href="#later">Maybe later</a>
+       </div>`
+    );
+
+    assert.equal(await page.evaluate(() => document.baseURI), "https://example.invalid/");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.deepEqual(await page.evaluate(() => window.__dismissClicks), []);
+  } finally {
+    await page.close();
+  }
+});
+
 test("still follows a same-site skip link from a recognized prompt", async () => {
   const page = await browser.newPage();
   try {

@@ -97,10 +97,10 @@ export default defineContentScript({
       if (link.hasAttribute("download")) return false;
 
       const href = link.getAttribute("href");
-      if (!href || href.startsWith("#")) return true;
+      if (href === null) return true;
 
       try {
-        const { protocol, hostname } = new URL(href, location.href);
+        const { protocol, hostname } = new URL(href, document.baseURI);
         return (
           (protocol === "http:" || protocol === "https:") &&
           (hostname === "substack.com" || hostname.endsWith(".substack.com"))
