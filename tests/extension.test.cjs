@@ -73,6 +73,83 @@ test("dismisses a recognized Substack interstitial", async () => {
   }
 });
 
+test("never follows an off-site or script link from a recognized prompt", async () => {
+  const page = await browser.newPage();
+  try {
+    const offSiteRequests = [];
+    page.on("request", (request) => {
+      if (!request.url().startsWith("https://test.substack.com/")) {
+        offSiteRequests.push(request.url());
+      }
+    });
+
+    await serveSubstackFixture(
+      page,
+      `<div role="dialog" id="prompt">
+         <h1>Pledge your support</h1>
+         <a href="https://example.invalid/login">No thanks</a>
+         <a href="javascript:window.__clicked = true">Maybe later</a>
+       </div>`
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(page.url(), "https://test.substack.com/post");
+    assert.deepEqual(offSiteRequests, []);
+    assert.equal(await page.evaluate(() => window.__clicked), undefined);
+    assert.notEqual(await page.$("#prompt"), null);
+  } finally {
+    await page.close();
+  }
+});
+
+test("blocks dismiss links that resolve off-site against the page base URL", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.evaluateOnNewDocument(() => {
+      window.__dismissClicks = [];
+      document.addEventListener("click", (event) => {
+        event.preventDefault();
+        window.__dismissClicks.push(event.target.getAttribute("href"));
+      });
+    });
+
+    await serveSubstackFixture(
+      page,
+      `<base href="https://example.invalid/">
+       <div role="dialog">
+         <h1>Pledge your support</h1>
+         <a href="/p/next">No thanks</a>
+         <a href="">Skip</a>
+         <a href="#later">Maybe later</a>
+       </div>`
+    );
+
+    assert.equal(await page.evaluate(() => document.baseURI), "https://example.invalid/");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.deepEqual(await page.evaluate(() => window.__dismissClicks), []);
+  } finally {
+    await page.close();
+  }
+});
+
+test("still follows a same-site skip link from a recognized prompt", async () => {
+  const page = await browser.newPage();
+  try {
+    await Promise.all([
+      page.waitForRequest("https://test.substack.com/p/next", { timeout: 5000 }),
+      serveSubstackFixture(
+        page,
+        `<div role="dialog" id="prompt">
+           <h1>Pledge your support</h1>
+           <a href="/p/next">No thanks</a>
+         </div>`
+      ),
+    ]);
+  } finally {
+    await page.close();
+  }
+});
+
 test("leaves unrelated Substack dialogs alone", async () => {
   const page = await browser.newPage();
   try {
