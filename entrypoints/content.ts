@@ -91,12 +91,32 @@ export default defineContentScript({
       );
     }
 
+    function isSafeToClick(el: HTMLElement): boolean {
+      const link = el.closest("a");
+      if (!link) return true;
+      if (link.hasAttribute("download")) return false;
+
+      const href = link.getAttribute("href");
+      if (href === null) return true;
+
+      try {
+        const { protocol, hostname } = new URL(href, document.baseURI);
+        return (
+          (protocol === "http:" || protocol === "https:") &&
+          (hostname === "substack.com" || hostname.endsWith(".substack.com"))
+        );
+      } catch {
+        return false;
+      }
+    }
+
     /** Find the best dismiss button inside an element. */
     function findDismissButton(container: HTMLElement): HTMLElement | null {
       const candidates = container.querySelectorAll<HTMLElement>(
         'button, a, [role="button"], [class*="dismiss"], [class*="close"], [class*="skip"]'
       );
       for (const el of candidates) {
+        if (!isSafeToClick(el)) continue;
         const text = norm(el.innerText || el.textContent);
         const aria = norm(el.getAttribute("aria-label") || "");
         const title = norm(el.getAttribute("title") || "");
@@ -191,7 +211,7 @@ export default defineContentScript({
         if (btn) {
           dismissed.add(modal);
           setTimeout(() => {
-            if (btn.isConnected) {
+            if (btn.isConnected && isSafeToClick(btn)) {
               btn.click();
               console.log("[DOMstack] Dismissed:", norm(modal.innerText).slice(0, 80));
             } else {
@@ -210,7 +230,7 @@ export default defineContentScript({
     // outside the inner card (on the backdrop) closes them.
 
     function tryBackdropDismiss(modal: HTMLElement): void {
-      if (dismissed.has(modal)) return;
+      if (dismissed.has(modal) || !isSafeToClick(modal)) return;
 
       // Look for backdrop / overlay siblings or parent
       const style = getComputedStyle(modal);
@@ -224,7 +244,7 @@ export default defineContentScript({
       ) {
         dismissed.add(modal);
         setTimeout(() => {
-          if (modal.isConnected) {
+          if (modal.isConnected && isSafeToClick(modal)) {
             modal.click(); // click backdrop
             console.log("[DOMstack] Backdrop-dismissed modal");
           } else {
@@ -245,7 +265,7 @@ export default defineContentScript({
       // on a recognized full-page /subscribe onboarding screen.
       const allLinks = document.querySelectorAll<HTMLElement>("a, button");
       for (const el of allLinks) {
-        if (dismissed.has(el)) continue;
+        if (dismissed.has(el) || !isSafeToClick(el)) continue;
         const text = norm(el.innerText || el.textContent);
         const isSmallSkip =
           (text === "no thanks" ||
@@ -263,6 +283,10 @@ export default defineContentScript({
           if ((parent && isTargetModal(parent)) || targetSubscribePage) {
             dismissed.add(el);
             setTimeout(() => {
+              if (!isSafeToClick(el)) {
+                dismissed.delete(el);
+                return;
+              }
               el.click();
               console.log("[DOMstack] Flow-skipped:", text);
             }, CLICK_DELAY_MS);

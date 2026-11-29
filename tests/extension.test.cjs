@@ -73,6 +73,83 @@ test("dismisses a recognized Substack interstitial", async () => {
   }
 });
 
+test("never follows an off-site or script link from a recognized prompt", async () => {
+  const page = await browser.newPage();
+  try {
+    const offSiteRequests = [];
+    page.on("request", (request) => {
+      if (!request.url().startsWith("https://test.substack.com/")) {
+        offSiteRequests.push(request.url());
+      }
+    });
+
+    await serveSubstackFixture(
+      page,
+      `<div role="dialog" id="prompt">
+         <h1>Pledge your support</h1>
+         <a href="https://example.invalid/login">No thanks</a>
+         <a href="javascript:window.__clicked = true">Maybe later</a>
+       </div>`
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(page.url(), "https://test.substack.com/post");
+    assert.deepEqual(offSiteRequests, []);
+    assert.equal(await page.evaluate(() => window.__clicked), undefined);
+    assert.notEqual(await page.$("#prompt"), null);
+  } finally {
+    await page.close();
+  }
+});
+
+test("blocks dismiss links that resolve off-site against the page base URL", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.evaluateOnNewDocument(() => {
+      window.__dismissClicks = [];
+      document.addEventListener("click", (event) => {
+        event.preventDefault();
+        window.__dismissClicks.push(event.target.getAttribute("href"));
+      });
+    });
+
+    await serveSubstackFixture(
+      page,
+      `<base href="https://example.invalid/">
+       <div role="dialog">
+         <h1>Pledge your support</h1>
+         <a href="/p/next">No thanks</a>
+         <a href="">Skip</a>
+         <a href="#later">Maybe later</a>
+       </div>`
+    );
+
+    assert.equal(await page.evaluate(() => document.baseURI), "https://example.invalid/");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.deepEqual(await page.evaluate(() => window.__dismissClicks), []);
+  } finally {
+    await page.close();
+  }
+});
+
+test("still follows a same-site skip link from a recognized prompt", async () => {
+  const page = await browser.newPage();
+  try {
+    await Promise.all([
+      page.waitForRequest("https://test.substack.com/p/next", { timeout: 5000 }),
+      serveSubstackFixture(
+        page,
+        `<div role="dialog" id="prompt">
+           <h1>Pledge your support</h1>
+           <a href="/p/next">No thanks</a>
+         </div>`
+      ),
+    ]);
+  } finally {
+    await page.close();
+  }
+});
+
 test("leaves unrelated Substack dialogs alone", async () => {
   const page = await browser.newPage();
   try {
@@ -161,36 +238,45 @@ test("does not click a page-level skip outside the subscribe flow", async () => 
 });
 
 test("popup loads, persists its toggle, and reloads matching tabs", async () => {
+  const files = new Map();
+  for (const entry of fs.readdirSync(extensionPath, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+
+    const filePath = path.join(entry.parentPath, entry.name);
+    const relativePath = path.relative(extensionPath, filePath);
+    const urlPath = "/" + relativePath.split(path.sep).map(encodeURIComponent).join("/");
+    files.set(urlPath, fs.readFileSync(filePath));
+  }
+
   const popupBrowser = await puppeteer.launch({
     headless: true,
     args: process.env.CI ? ["--no-sandbox"] : [],
   });
-  const safeRoot = path.resolve(extensionPath);
   const server = http.createServer((request, response) => {
-    const rawPath = request.url === "/" ? "/popup.html" : request.url || "/popup.html";
-    const pathname = rawPath.split("?")[0].split("#")[0];
-    const relativePath = pathname.replace(/^[/\\]+/, "");
-    const filePath = path.resolve(safeRoot, relativePath);
-    const relativeToRoot = path.relative(safeRoot, filePath);
-    if (relativeToRoot.startsWith("..") || path.isAbsolute(relativeToRoot)) {
-      response.writeHead(403);
+    const parsedUrl = URL.parse(request.url ?? "/", "http://127.0.0.1");
+    if (!parsedUrl) {
+      response.writeHead(400);
       response.end();
       return;
     }
-    const contentType = filePath.endsWith(".js")
-      ? "text/javascript"
-      : filePath.endsWith(".css")
-        ? "text/css"
-        : filePath.endsWith(".png")
-          ? "image/png"
-          : "text/html";
-    if (!fs.existsSync(filePath)) {
+
+    const requestPath = parsedUrl.pathname === "/" ? "/popup.html" : parsedUrl.pathname;
+    const file = files.get(requestPath);
+    if (!file) {
       response.writeHead(404);
       response.end();
       return;
     }
+
+    const contentType = requestPath.endsWith(".js")
+      ? "text/javascript"
+      : requestPath.endsWith(".css")
+        ? "text/css"
+        : requestPath.endsWith(".png")
+          ? "image/png"
+          : "text/html";
     response.writeHead(200, { "Content-Type": contentType });
-    response.end(fs.readFileSync(filePath));
+    response.end(file);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 
