@@ -26,6 +26,12 @@
       "internalChecksFilter": "strict"
     },
     {
+      "description": "Wait for a clean lockfile install before opening npm update PRs.",
+      "matchManagers": ["npm"],
+      "prCreation": "status-success",
+      "rebaseWhen": "behind-base-branch"
+    },
+    {
       "matchPackageNames": ["node"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
       "groupName": "Node.js 24 runtime"

@@ -97,6 +97,11 @@ after PR checks pass. Routine npm releases wait seven days. Node.js 24 updates s
 runtime pins. Moving to a new Node major requires updating the supported version in `package.json`
 alongside the runtime pins.
 
+For npm dependency updates, Renovate opens a PR only after the update branch passes
+`npm ci --ignore-scripts`. A peer dependency conflict leaves the update waiting in the Dependency
+Dashboard. Renovate rebases waiting updates as `main` changes, so the npm check can pass after a
+compatible dependency update lands. The full `verify` suite runs on the PR.
+
 Renovate assigns @AlexCaswen when a check fails. The daily Renovate escalation workflow also assigns
 Renovate PRs that remain open after two days, including PRs blocked by a merge rule.
 
