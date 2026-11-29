@@ -1,0 +1,36 @@
+name: Renovate escalation
+
+on:
+  schedule:
+    - cron: "23 14 * * *"
+  workflow_dispatch:
+
+permissions:
+  pull-requests: write
+
+jobs:
+  assign-stalled-updates:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      MAINTAINER: AlexCaswen
+    steps:
+      - name: Assign Renovate pull requests open for at least two days
+        shell: bash
+        run: |
+          pull_requests=$(gh api --paginate "repos/$GH_REPO/pulls?state=open&base=main&per_page=100")
+          numbers=$(jq -r --arg maintainer "$MAINTAINER" '
+            .[]
+            | select(.user.login == "renovate[bot]")
+            | select((.created_at | fromdateiso8601) <= (now - 172800))
+            | select(all(.assignees[]; .login != $maintainer))
+            | .number
+          ' <<< "$pull_requests")
+
+          while IFS= read -r number; do
+            if [[ -n "$number" ]]; then
+              gh api --method POST "repos/$GH_REPO/issues/$number/assignees" \
+                -f "assignees[]=$MAINTAINER" --silent
+            fi
+          done <<< "$numbers"
