@@ -26,7 +26,7 @@ steps:
         cd /workspace/.output/chrome-mv3
         zip -r "/workspace/domstack-${TAG_NAME}.zip" .
 
-  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim@sha256:ee96387b86bf280bb162214ba5a6dbede1c8e612dc3631dabd8ecadeffc1f382
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim@sha256:1477a359b17c345fa107f98f6bcc53ce1973e344ab0fe219defe5b8c41a118fa
     id: upload-chrome-web-store
     waitFor:
       - package-extension
@@ -49,7 +49,7 @@ steps:
           "$${UPLOAD_URL}"
         python3 -m json.tool /workspace/cws-upload-response.json
 
-  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim@sha256:ee96387b86bf280bb162214ba5a6dbede1c8e612dc3631dabd8ecadeffc1f382
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim@sha256:1477a359b17c345fa107f98f6bcc53ce1973e344ab0fe219defe5b8c41a118fa
     id: submit-chrome-web-store
     waitFor:
       - upload-chrome-web-store
