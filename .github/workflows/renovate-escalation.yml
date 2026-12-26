@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  issues: write
   pull-requests: write
 
 jobs:
@@ -19,6 +20,8 @@ jobs:
       - name: Assign Renovate pull requests open for at least two days
         shell: bash
         run: |
+          set -euo pipefail
+
           pull_requests=$(gh api --paginate "repos/$GH_REPO/pulls?state=open&base=main&per_page=100")
           numbers=$(jq -r --arg maintainer "$MAINTAINER" '
             .[]
@@ -28,9 +31,20 @@ jobs:
             | .number
           ' <<< "$pull_requests")
 
-          while IFS= read -r number; do
-            if [[ -n "$number" ]]; then
-              gh api --method POST "repos/$GH_REPO/issues/$number/assignees" \
-                -f "assignees[]=$MAINTAINER" --silent
+          comment_marker="Renovate escalation: this pull request has been open for at least two days"
+
+          while IFS= read -r number || [[ -n "${number:-}" ]]; do
+            if [[ -z "$number" ]]; then
+              continue
+            fi
+
+            gh api --method POST "repos/$GH_REPO/issues/$number/assignees" \
+              -f "assignees[]=$MAINTAINER" --silent
+
+            comment_bodies=$(gh api --paginate "repos/$GH_REPO/issues/$number/comments" --jq '.[].body')
+            if ! grep -Fq "$comment_marker" <<< "$comment_bodies"; then
+              gh api --method POST "repos/$GH_REPO/issues/$number/comments" \
+                -f body="${comment_marker} without merging, so @${MAINTAINER} was assigned for review." \
+                --silent
             fi
           done <<< "$numbers"

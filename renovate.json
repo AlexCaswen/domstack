@@ -3,6 +3,8 @@
   "extends": ["config:recommended", "docker:pinDigests", "helpers:pinGitHubActionDigests"],
   "ignorePresets": ["group:monorepos", "group:recommended"],
   "enabledManagers": ["npm", "github-actions", "cloudbuild", "nvm", "nodenv"],
+  "timezone": "America/Edmonton",
+  "configMigration": true,
   "dependencyDashboard": {
     "enabled": true
   },
@@ -27,15 +29,26 @@
       "internalChecksFilter": "strict"
     },
     {
+      "description": "Wait a week before adopting new GitHub Actions and Docker releases when a timestamp is available. Registries without timestamps, such as gcr.io, still receive updates.",
+      "matchDatasources": ["docker", "github-digest", "github-releases", "github-tags"],
+      "minimumReleaseAge": "7 days",
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
       "description": "Wait for a clean lockfile install before opening npm update PRs.",
       "matchManagers": ["npm"],
       "prCreation": "status-success",
       "rebaseWhen": "behind-base-branch"
     },
     {
+      "description": "Keep typescript and @typescript/native updating together.",
+      "matchPackageNames": ["typescript", "@typescript/native"],
+      "groupName": "TypeScript"
+    },
+    {
       "matchPackageNames": ["node"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
-      "groupName": "Node.js 24 runtime"
+      "groupName": "Node.js runtime"
     },
     {
       "matchPackageNames": ["node"],
