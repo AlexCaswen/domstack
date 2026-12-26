@@ -65,22 +65,89 @@ export default defineContentScript({
       "spread the word",
     ];
 
-    // ── Utility ───────────────────────────────────────────────────────
+    // Combined so each sweep walks the document once instead of nine times.
+    const MODAL_SELECTOR = [
+      '[class*="modal" i]',
+      '[class*="overlay" i]',
+      '[class*="dialog" i]',
+      '[class*="popup" i]',
+      '[class*="interstitial" i]',
+      '[class*="prompt" i]',
+      '[role="dialog"]',
+      '[role="alertdialog"]',
+      "dialog[open]",
+    ].join(", ");
 
-    /** Check if DOMstack is enabled (defaults to true). */
-    function isEnabled(): Promise<boolean> {
+    // Broader than MODAL_SELECTOR: subscribe-flow skip controls may sit in
+    // flow/onboarding wrappers that are not themselves treated as modals.
+    const FLOW_ROOT_SELECTOR = [
+      '[class*="modal"]',
+      '[class*="overlay"]',
+      '[class*="dialog"]',
+      '[class*="prompt"]',
+      '[class*="flow"]',
+      '[class*="onboarding"]',
+      '[role="dialog"]',
+    ].join(", ");
+
+    const FLOW_SKIP_TEXTS = new Set([
+      "no thanks",
+      "no, thanks",
+      "skip",
+      "skip for now",
+      "maybe later",
+    ]);
+
+    // ── Enabled-state cache ───────────────────────────────────────────
+    // Read chrome.storage.sync once, then keep the flag in memory and
+    // refresh it from storage change events so sweeps stay synchronous.
+
+    let enabled = true;
+    let enabledGeneration = 0;
+
+    function readEnabledFlag(value: unknown): boolean {
+      return value === undefined ? true : Boolean(value);
+    }
+
+    function loadEnabled(): Promise<void> {
       return new Promise((resolve) => {
-        if (chrome?.storage?.sync) {
-          chrome.storage.sync.get({ enabled: true }, (r) => resolve(Boolean(r.enabled)));
-        } else {
-          resolve(true);
+        if (!chrome?.storage?.sync) {
+          enabled = true;
+          resolve();
+          return;
         }
+
+        const generation = enabledGeneration;
+        chrome.storage.sync.get({ enabled: true }, (result) => {
+          if (generation === enabledGeneration) {
+            enabled = Boolean(result.enabled);
+          }
+          resolve();
+        });
       });
     }
+
+    function watchEnabled(): void {
+      if (!chrome?.storage?.onChanged) return;
+
+      chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName !== "sync" || !("enabled" in changes)) return;
+
+        enabledGeneration += 1;
+        enabled = readEnabledFlag(changes.enabled.newValue);
+        if (enabled) debouncedSweep();
+      });
+    }
+
+    // ── Utility ───────────────────────────────────────────────────────
 
     /** Normalise text for matching. */
     function norm(s: string | null | undefined): string {
       return (s || "").toLowerCase().trim().replace(/\s+/g, " ");
+    }
+
+    function contentKey(el: HTMLElement): string {
+      return norm(el.innerText || el.textContent);
     }
 
     /** Check rendered visibility without rejecting fixed-position elements. */
@@ -138,7 +205,7 @@ export default defineContentScript({
 
     /** Check if an element looks like a Substack interstitial modal. */
     function isTargetModal(el: HTMLElement): boolean {
-      const text = norm(el.innerText || el.textContent);
+      const text = contentKey(el);
       return MODAL_INDICATORS.some((indicator) => text.includes(indicator));
     }
 
@@ -166,54 +233,48 @@ export default defineContentScript({
      *  - Dialog elements
      */
     function findModals(): HTMLElement[] {
-      const selectors = [
-        '[class*="modal" i]',
-        '[class*="overlay" i]',
-        '[class*="dialog" i]',
-        '[class*="popup" i]',
-        '[class*="interstitial" i]',
-        '[class*="prompt" i]',
-        '[role="dialog"]',
-        '[role="alertdialog"]',
-        "dialog[open]",
-      ];
+      const results: HTMLElement[] = [];
 
-      const seen = new Set();
-      const results = [];
-
-      for (const sel of selectors) {
-        try {
-          for (const el of document.querySelectorAll<HTMLElement>(sel)) {
-            if (!seen.has(el) && isVisible(el)) {
-              seen.add(el);
-              results.push(el);
-            }
-          }
-        } catch (_) {
-          // Selector may not be valid in all contexts
+      try {
+        for (const el of document.querySelectorAll<HTMLElement>(MODAL_SELECTOR)) {
+          if (isVisible(el)) results.push(el);
         }
+      } catch (_) {
+        // Selector may not be valid in all contexts
       }
 
       return results;
     }
 
     // ── Core dismiss logic ────────────────────────────────────────────
+    // Track the text that was present when we acted so a reused dialog
+    // with new content is eligible again, while an in-flight click is not
+    // repeated against the same prompt.
 
-    const dismissed = new WeakSet<HTMLElement>();
+    const dismissed = new WeakMap<HTMLElement, string>();
+
+    function alreadyHandled(el: HTMLElement): boolean {
+      const previous = dismissed.get(el);
+      return previous !== undefined && previous === contentKey(el);
+    }
+
+    function markHandled(el: HTMLElement): void {
+      dismissed.set(el, contentKey(el));
+    }
 
     function sweep() {
       const modals = findModals();
       for (const modal of modals) {
-        if (dismissed.has(modal)) continue;
+        if (alreadyHandled(modal)) continue;
         if (!isTargetModal(modal)) continue;
 
         const btn = findDismissButton(modal);
         if (btn) {
-          dismissed.add(modal);
+          markHandled(modal);
           setTimeout(() => {
             if (btn.isConnected && isSafeToClick(btn)) {
               btn.click();
-              console.log("[DOMstack] Dismissed:", norm(modal.innerText).slice(0, 80));
+              console.log("[DOMstack] Dismissed:", contentKey(modal).slice(0, 80));
             } else {
               dismissed.delete(modal);
               debouncedSweep();
@@ -230,7 +291,7 @@ export default defineContentScript({
     // outside the inner card (on the backdrop) closes them.
 
     function tryBackdropDismiss(modal: HTMLElement): void {
-      if (dismissed.has(modal) || !isSafeToClick(modal)) return;
+      if (alreadyHandled(modal) || !isSafeToClick(modal)) return;
 
       // Look for backdrop / overlay siblings or parent
       const style = getComputedStyle(modal);
@@ -242,7 +303,7 @@ export default defineContentScript({
             style.width === "100%" &&
             style.height === "100%"))
       ) {
-        dismissed.add(modal);
+        markHandled(modal);
         setTimeout(() => {
           if (modal.isConnected && isSafeToClick(modal)) {
             modal.click(); // click backdrop
@@ -258,30 +319,38 @@ export default defineContentScript({
     // After entering an email, Substack chains several screens.
     // This catches the "continue" / "skip" links that appear between them.
 
+    function collectFlowControls(targetSubscribePage: boolean): HTMLElement[] {
+      if (targetSubscribePage) {
+        return Array.from(document.querySelectorAll<HTMLElement>("a, button"));
+      }
+
+      const seen = new Set<HTMLElement>();
+      const controls: HTMLElement[] = [];
+      for (const root of document.querySelectorAll<HTMLElement>(FLOW_ROOT_SELECTOR)) {
+        for (const el of root.querySelectorAll<HTMLElement>("a, button")) {
+          if (seen.has(el)) continue;
+          seen.add(el);
+          controls.push(el);
+        }
+      }
+      return controls;
+    }
+
     function sweepSubscribeFlow() {
       const targetSubscribePage = isTargetSubscribePage();
 
       // Look for standalone skip/no-thanks links inside a recognized modal or
       // on a recognized full-page /subscribe onboarding screen.
-      const allLinks = document.querySelectorAll<HTMLElement>("a, button");
-      for (const el of allLinks) {
-        if (dismissed.has(el) || !isSafeToClick(el)) continue;
+      for (const el of collectFlowControls(targetSubscribePage)) {
+        if (alreadyHandled(el) || !isSafeToClick(el)) continue;
         const text = norm(el.innerText || el.textContent);
-        const isSmallSkip =
-          (text === "no thanks" ||
-            text === "no, thanks" ||
-            text === "skip" ||
-            text === "skip for now" ||
-            text === "maybe later") &&
-          isVisible(el);
+        const isSmallSkip = FLOW_SKIP_TEXTS.has(text) && isVisible(el);
 
         if (isSmallSkip) {
           // Verify it's inside something that looks like a subscribe flow
-          const parent = el.closest<HTMLElement>(
-            '[class*="modal"], [class*="overlay"], [class*="dialog"], [class*="prompt"], [class*="flow"], [class*="onboarding"], [role="dialog"]'
-          );
+          const parent = el.closest<HTMLElement>(FLOW_ROOT_SELECTOR);
           if ((parent && isTargetModal(parent)) || targetSubscribePage) {
-            dismissed.add(el);
+            markHandled(el);
             setTimeout(() => {
               if (!isSafeToClick(el)) {
                 dismissed.delete(el);
@@ -295,43 +364,49 @@ export default defineContentScript({
       }
     }
 
+    function runSweeps() {
+      if (!enabled) return;
+      sweep();
+      sweepSubscribeFlow();
+    }
+
     // ── Observer ──────────────────────────────────────────────────────
 
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     function debouncedSweep() {
+      if (!enabled) return;
       clearTimeout(timer);
-      timer = setTimeout(async () => {
-        if (!(await isEnabled())) return;
-        sweep();
-        sweepSubscribeFlow();
-      }, DEBOUNCE_MS);
+      timer = setTimeout(runSweeps, DEBOUNCE_MS);
     }
 
     async function init() {
-      if (!(await isEnabled())) {
+      watchEnabled();
+      await loadEnabled();
+
+      if (!enabled) {
         console.log("[DOMstack] Disabled by user.");
-        return;
+      } else {
+        runSweeps();
+        console.log("[DOMstack] Active — monitoring for interstitials.");
       }
 
-      // Initial sweep
-      sweep();
-      sweepSubscribeFlow();
-
-      // Watch for dynamically added modals
+      // Watch for dynamically added modals even while paused so a later
+      // enable can dismiss anything that appeared in the meantime.
       const observer = new MutationObserver((mutations) => {
-        let dominated = false;
+        if (!enabled) return;
+
+        let added = false;
         for (const m of mutations) {
           if (m.addedNodes.length > 0) {
-            dominated = true;
+            added = true;
             break;
           }
         }
-        if (dominated) debouncedSweep();
+        if (added) debouncedSweep();
       });
 
       observer.observe(document.body, { childList: true, subtree: true });
-      console.log("[DOMstack] Active — monitoring for interstitials.");
     }
 
     // ── Boot ──────────────────────────────────────────────────────────
