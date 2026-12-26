@@ -19,7 +19,7 @@
   "devDependencies": {
     "@sveltejs/ts-content-mapper": "0.2.2",
     "@types/chrome": "0.3.10",
-    "@typescript/native": "npm:typescript@7.0.2",
+    "@typescript/native": "npm:typescript@7.1.2",
     "@wxt-dev/module-svelte": "2.0.5",
     "prettier": "3.10.3",
     "prettier-plugin-svelte": "4.2.0",
