@@ -365,6 +365,44 @@ test("dismisses an interstitial inserted after the initial sweep", async () => {
   }
 });
 
+test("does not click a reused dialog after an in-flight prompt changes", async () => {
+  const page = await browser.newPage();
+  try {
+    await serveSubstackFixture(
+      page,
+      `<div role="dialog" id="prompt">
+         <h1>Pledge your support</h1>
+         <button id="dismiss">No thanks</button>
+       </div>
+       <script>
+         window.__clicks = [];
+         const prompt = document.querySelector("#prompt");
+         function bindDismiss() {
+           const button = document.querySelector("#dismiss");
+           button.addEventListener("click", () => {
+             window.__clicks.push(prompt.querySelector("h1").textContent);
+             prompt.innerHTML = "<h1>Account settings</h1><button id='dismiss'>Close</button>";
+             bindDismiss();
+           });
+         }
+         bindDismiss();
+         setTimeout(() => {
+           prompt.querySelector("h1").insertAdjacentText("beforeend", " now");
+         }, 20);
+       </script>`
+    );
+
+    await waitForIdle(800);
+    assert.deepEqual(await page.evaluate(() => window.__clicks), ["Pledge your support now"]);
+    assert.equal(
+      await page.$eval("#prompt h1", (heading) => heading.textContent),
+      "Account settings"
+    );
+  } finally {
+    await page.close();
+  }
+});
+
 test("dismisses a reused dialog after its text changes to a prompt", async () => {
   const page = await browser.newPage();
   try {

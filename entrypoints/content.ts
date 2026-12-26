@@ -247,13 +247,16 @@ export default defineContentScript({
     }
 
     // ── Core dismiss logic ────────────────────────────────────────────
-    // Track the text that was present when we acted so a reused dialog
-    // with new content is eligible again, while an in-flight click is not
-    // repeated against the same prompt.
+    // Pending clicks are tracked separately from completed content keys so
+    // a text change during the click delay cannot queue a second dismiss.
+    // After a click lands, a reused dialog is eligible again only when its
+    // text no longer matches the prompt we already handled.
 
     const dismissed = new WeakMap<HTMLElement, string>();
+    const pending = new WeakSet<HTMLElement>();
 
     function alreadyHandled(el: HTMLElement): boolean {
+      if (pending.has(el)) return true;
       const previous = dismissed.get(el);
       return previous !== undefined && previous === contentKey(el);
     }
@@ -270,13 +273,18 @@ export default defineContentScript({
 
         const btn = findDismissButton(modal);
         if (btn) {
-          markHandled(modal);
+          pending.add(modal);
           setTimeout(() => {
+            pending.delete(modal);
+            if (!enabled) return;
+
+            if (!modal.isConnected || !isTargetModal(modal)) return;
+
             if (btn.isConnected && isSafeToClick(btn)) {
               btn.click();
+              markHandled(modal);
               console.log("[DOMstack] Dismissed:", contentKey(modal).slice(0, 80));
             } else {
-              dismissed.delete(modal);
               debouncedSweep();
             }
           }, CLICK_DELAY_MS);
@@ -303,13 +311,17 @@ export default defineContentScript({
             style.width === "100%" &&
             style.height === "100%"))
       ) {
-        markHandled(modal);
+        pending.add(modal);
         setTimeout(() => {
-          if (modal.isConnected && isSafeToClick(modal)) {
+          pending.delete(modal);
+          if (!enabled) return;
+
+          if (modal.isConnected && isSafeToClick(modal) && isTargetModal(modal)) {
             modal.click(); // click backdrop
+            markHandled(modal);
             console.log("[DOMstack] Backdrop-dismissed modal");
-          } else {
-            dismissed.delete(modal);
+          } else if (modal.isConnected && isTargetModal(modal)) {
+            debouncedSweep();
           }
         }, CLICK_DELAY_MS);
       }
@@ -350,14 +362,29 @@ export default defineContentScript({
           // Verify it's inside something that looks like a subscribe flow
           const parent = el.closest<HTMLElement>(FLOW_ROOT_SELECTOR);
           if ((parent && isTargetModal(parent)) || targetSubscribePage) {
-            markHandled(el);
+            pending.add(el);
             setTimeout(() => {
-              if (!isSafeToClick(el)) {
-                dismissed.delete(el);
+              pending.delete(el);
+              if (!enabled) return;
+
+              const currentText = norm(el.innerText || el.textContent);
+              const currentParent = el.closest<HTMLElement>(FLOW_ROOT_SELECTOR);
+              const stillTarget =
+                (currentParent && isTargetModal(currentParent)) || isTargetSubscribePage();
+              if (
+                !el.isConnected ||
+                !isSafeToClick(el) ||
+                !FLOW_SKIP_TEXTS.has(currentText) ||
+                !isVisible(el) ||
+                !stillTarget
+              ) {
+                if (el.isConnected) debouncedSweep();
                 return;
               }
+
               el.click();
-              console.log("[DOMstack] Flow-skipped:", text);
+              markHandled(el);
+              console.log("[DOMstack] Flow-skipped:", currentText);
             }, CLICK_DELAY_MS);
           }
         }
