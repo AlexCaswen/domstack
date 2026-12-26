@@ -1,12 +1,21 @@
-const { after, before, test } = require("node:test");
+const { after, afterEach, before, test } = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const puppeteer = require("puppeteer");
 
 const extensionPath = path.resolve(__dirname, "..", ".output", "chrome-mv3");
+const extensionId = unpackedExtensionId(extensionPath);
 let browser;
+
+function unpackedExtensionId(dir) {
+  const hash = crypto.createHash("sha256").update(dir).digest();
+  return Array.from(hash.subarray(0, 16), (byte) =>
+    String.fromCharCode(97 + (byte >> 4), 97 + (byte & 15))
+  ).join("");
+}
 
 before(async () => {
   browser = await puppeteer.launch({
@@ -18,6 +27,10 @@ before(async () => {
 
 after(async () => {
   await browser?.close();
+});
+
+afterEach(async () => {
+  if (browser) await setExtensionEnabled(true);
 });
 
 async function serveSubstackFixture(page, body, pathname = "/post") {
@@ -34,6 +47,24 @@ async function serveSubstackFixture(page, body, pathname = "/post") {
     request.continue();
   });
   await page.goto(`https://test.substack.com${pathname}`, { waitUntil: "domcontentloaded" });
+}
+
+async function setExtensionEnabled(enabled) {
+  const page = await browser.newPage();
+  try {
+    await page.goto(`chrome-extension://${extensionId}/popup.html`, {
+      waitUntil: "domcontentloaded",
+    });
+    await page.evaluate(async (value) => {
+      await chrome.storage.sync.set({ enabled: value });
+    }, enabled);
+  } finally {
+    await page.close();
+  }
+}
+
+async function waitForIdle(ms = 500) {
+  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 test("generated manifest preserves the extension contract", () => {
@@ -232,6 +263,214 @@ test("does not click a page-level skip outside the subscribe flow", async () => 
 
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.notEqual(await page.$("#article"), null);
+  } finally {
+    await page.close();
+  }
+});
+
+test("content script caches the enabled flag and listens for storage changes", () => {
+  const source = fs.readFileSync(path.join(extensionPath, "content-scripts", "content.js"), "utf8");
+
+  assert.match(source, /storage\.onChanged/);
+  assert.equal([...source.matchAll(/storage\.sync\.get/g)].length, 1);
+  assert.match(
+    source,
+    /\[class\*="modal" i\], \[class\*="overlay" i\], \[class\*="dialog" i\], \[class\*="popup" i\], \[class\*="interstitial" i\], \[class\*="prompt" i\], \[role="dialog"\], \[role="alertdialog"\], dialog\[open\]/
+  );
+});
+
+test("does not dismiss prompts while the extension is disabled", async () => {
+  await setExtensionEnabled(false);
+  const page = await browser.newPage();
+  try {
+    await serveSubstackFixture(
+      page,
+      `<div role="dialog" id="prompt">
+         <h1>Pledge your support</h1>
+         <button onclick="document.querySelector('#prompt').remove()">No thanks</button>
+       </div>`
+    );
+
+    await waitForIdle();
+    assert.notEqual(await page.$("#prompt"), null);
+  } finally {
+    await page.close();
+  }
+});
+
+test("starts dismissing after storage enables the extension", async () => {
+  await setExtensionEnabled(false);
+  const page = await browser.newPage();
+  try {
+    await serveSubstackFixture(
+      page,
+      `<div role="dialog" id="prompt">
+         <h1>Pledge your support</h1>
+         <button onclick="document.querySelector('#prompt').remove()">No thanks</button>
+       </div>`
+    );
+
+    await waitForIdle();
+    assert.notEqual(await page.$("#prompt"), null);
+
+    await setExtensionEnabled(true);
+    await page.waitForFunction(() => !document.querySelector("#prompt"));
+    assert.equal(await page.$("#prompt"), null);
+  } finally {
+    await page.close();
+  }
+});
+
+test("stops dismissing after storage disables the extension", async () => {
+  const page = await browser.newPage();
+  try {
+    await serveSubstackFixture(page, `<main id="article"><h1>Latest post</h1></main>`);
+    await setExtensionEnabled(false);
+
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        `<div role="dialog" id="prompt">
+           <h1>Pledge your support</h1>
+           <button onclick="document.querySelector('#prompt').remove()">No thanks</button>
+         </div>`
+      );
+    });
+
+    await waitForIdle();
+    assert.notEqual(await page.$("#prompt"), null);
+  } finally {
+    await page.close();
+  }
+});
+
+test("dismisses an interstitial inserted after the initial sweep", async () => {
+  const page = await browser.newPage();
+  try {
+    await serveSubstackFixture(page, `<main id="article"><h1>Latest post</h1></main>`);
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        `<div role="dialog" id="prompt">
+           <h1>Pledge your support</h1>
+           <button onclick="document.querySelector('#prompt').remove()">No thanks</button>
+         </div>`
+      );
+    });
+
+    await page.waitForFunction(() => !document.querySelector("#prompt"));
+    assert.equal(await page.$("#prompt"), null);
+  } finally {
+    await page.close();
+  }
+});
+
+test("does not click a reused dialog after an in-flight prompt changes", async () => {
+  const page = await browser.newPage();
+  try {
+    await serveSubstackFixture(
+      page,
+      `<div role="dialog" id="prompt">
+         <h1>Pledge your support</h1>
+         <button id="dismiss">No thanks</button>
+       </div>
+       <script>
+         window.__clicks = [];
+         const prompt = document.querySelector("#prompt");
+         function bindDismiss() {
+           const button = document.querySelector("#dismiss");
+           button.addEventListener("click", () => {
+             window.__clicks.push(prompt.querySelector("h1").textContent);
+             prompt.innerHTML = "<h1>Account settings</h1><button id='dismiss'>Close</button>";
+             bindDismiss();
+           });
+         }
+         bindDismiss();
+         setTimeout(() => {
+           prompt.querySelector("h1").insertAdjacentText("beforeend", " now");
+         }, 20);
+       </script>`
+    );
+
+    await waitForIdle(800);
+    assert.deepEqual(await page.evaluate(() => window.__clicks), ["Pledge your support now"]);
+    assert.equal(
+      await page.$eval("#prompt h1", (heading) => heading.textContent),
+      "Account settings"
+    );
+  } finally {
+    await page.close();
+  }
+});
+
+test("dismisses a reused dialog after its text changes to a prompt", async () => {
+  const page = await browser.newPage();
+  try {
+    await serveSubstackFixture(
+      page,
+      `<div role="dialog" id="prompt">
+         <h1>Account settings</h1>
+         <button>Close</button>
+       </div>`
+    );
+
+    await waitForIdle();
+    assert.notEqual(await page.$("#prompt"), null);
+
+    await page.evaluate(() => {
+      document.querySelector("#prompt").innerHTML = `
+        <h1>Pledge your support</h1>
+        <button onclick="document.querySelector('#prompt').remove()">No thanks</button>
+      `;
+    });
+
+    await page.waitForFunction(() => !document.querySelector("#prompt"));
+    assert.equal(await page.$("#prompt"), null);
+  } finally {
+    await page.close();
+  }
+});
+
+test("dismisses a skip control inserted into an existing prompt", async () => {
+  const page = await browser.newPage();
+  try {
+    await serveSubstackFixture(
+      page,
+      `<div role="dialog" id="prompt">
+         <h1>Pledge your support</h1>
+       </div>`
+    );
+
+    await waitForIdle(250);
+    assert.notEqual(await page.$("#prompt"), null);
+
+    await page.evaluate(() => {
+      const button = document.createElement("button");
+      button.textContent = "No thanks";
+      button.addEventListener("click", () => document.querySelector("#prompt")?.remove());
+      document.querySelector("#prompt").append(button);
+    });
+
+    await page.waitForFunction(() => !document.querySelector("#prompt"));
+    assert.equal(await page.$("#prompt"), null);
+  } finally {
+    await page.close();
+  }
+});
+
+test("skips a subscribe-flow control inside an onboarding wrapper", async () => {
+  const page = await browser.newPage();
+  try {
+    await serveSubstackFixture(
+      page,
+      `<div class="onboarding" id="flow">
+         <h1>Pledge your support</h1>
+         <button onclick="document.querySelector('#flow').remove()">Skip</button>
+       </div>`
+    );
+
+    await page.waitForFunction(() => !document.querySelector("#flow"));
+    assert.equal(await page.$("#flow"), null);
   } finally {
     await page.close();
   }
